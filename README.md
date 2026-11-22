@@ -38,6 +38,8 @@ Do każdego linku do sklepu dodawane są `param1=www` oraz `param2=<glowna|okazj
 
 ## Wdrożenie (GitHub Actions → FTP)
 
+> **WYŁĄCZONE (22.11.2026):** workflow „Deploy" jest wyłączony w GitHub → Actions, bo domena `automatklienta.pl` przestała działać. Każde uruchomienie kończyło się błędem `getaddrinfo ENOTFOUND` w kroku „Deploy (FTP)" (serwer FTP z sekretu `FTP_SERVER` nie istnieje w DNS), a build i testy przechodziły. Aby przywrócić: ustaw nową domenę (`SITE_URL` w `deploy.yml`, sekrety `FTP_*`), potem Actions → Deploy → „Enable workflow".
+
 Workflow `.github/workflows/deploy.yml` uruchamia się: codziennie o 04:15 UTC (06:15 w Polsce latem), przy pushu na `main` oraz ręcznie. Kroki: `npm ci` → `npm test` → `npm run build` (pobiera dane z webePartners) → wgranie `dist/` przez FTPS na hosting (`public_html` subdomeny). Strona: https://okazje.automatklienta.pl
 
 **Ręczne uruchomienie:** GitHub → zakładka Actions → Deploy → Run workflow.
