@@ -127,18 +127,34 @@ export async function processFeed(stream, fid, { rules = {}, cap = 150, minPrice
   return { products, stats: { ...stats, eligible: list.length, kept: products.length } };
 }
 
-/** Pobiera feed po HTTP (strumieniowo; duże pliki → długi limit czasu, 2 ponowienia). */
-export async function fetchFeedStream(url, { fetchImpl = fetch, timeoutMs = 600_000 } = {}) {
-  let lastErr;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+/** LeadStar generuje feed na żądanie: po wygaśnięciu pliku odpowiada HTTP 400 „waiting to be generated… retry” przez kilka minut. */
+export const FEED_NOT_READY_RE = /waiting to be generated|retry the download/i;
+
+/**
+ * Pobiera feed po HTTP (strumieniowo; duże pliki → długi limit czasu).
+ * Błędy sieci/5xx: 3 próby. Feed „jeszcze generowany” (400 z komunikatem LeadStar): do `notReadyTries` prób co `notReadyDelayMs`.
+ */
+export async function fetchFeedStream(url, { fetchImpl = fetch, timeoutMs = 600_000, notReadyTries = 8, notReadyDelayMs = 60_000, retryDelayMs = 3000 } = {}) {
+  let lastErr, netTries = 0, notReady = 0;
+  for (let attempt = 1; attempt <= notReadyTries + 3; attempt++) {
     try {
       const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; throw e; }
-      return res.body;
+      if (res.ok) return res.body;
+      const text = res.status === 400 ? await res.text().catch(() => '') : '';
+      if (res.status === 400 && FEED_NOT_READY_RE.test(text)) {
+        const e = new Error('feed jeszcze się generuje (LeadStar: „waiting to be generated”)'); e.notReady = true; throw e;
+      }
+      const e = new Error(`HTTP ${res.status}`); e.status = res.status; throw e;
     } catch (e) {
       lastErr = e;
+      if (e.notReady) {
+        if (++notReady >= notReadyTries) break;
+        await new Promise((r) => setTimeout(r, notReadyDelayMs));
+        continue;
+      }
       if (e.status >= 400 && e.status < 500) break;
-      if (attempt < 3) await new Promise((r) => setTimeout(r, 3000 * attempt));
+      if (++netTries >= 3) break;
+      await new Promise((r) => setTimeout(r, retryDelayMs * netTries));
     }
   }
   throw new Error(`feed: ${lastErr?.message ?? 'brak odpowiedzi'}`);
