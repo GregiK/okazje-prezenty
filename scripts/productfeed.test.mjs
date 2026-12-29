@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feedId, tag, parseProduct, productChunks, processFeed, toRaw, FEED_OFFSET } from './productfeed.mjs';
+import { feedId, tag, parseProduct, productChunks, processFeed, toRaw, fetchFeedStream, FEED_OFFSET } from './productfeed.mjs';
 
 const item = (o = {}) => `<product>
   <id><![CDATA[${o.id ?? 'A1'}]]></id>
@@ -78,4 +78,32 @@ test('processFeed: limit, przedziały cen i limit produktów z jednej marki', as
   // deterministyczne: ten sam feed → ten sam wynik
   const r2 = await processFeed(chunked(xml(...items), 777), 1, { rules, cap: 20, perBrand: 2 });
   assert.deepEqual(r2.products.map((p) => p.id), r.products.map((p) => p.id));
+});
+
+const resp = (status, body = '') => ({ ok: status >= 200 && status < 300, status, body: status === 200 ? 'STRUMIEN' : null, text: async () => body });
+const NOT_READY = '<data><info><status>error</status><error_code>400</error_code><error_msg>Product feed is waiting to be generated. Wait up to 5 minutes and retry the download.</error_msg></info></data>';
+
+test('fetchFeedStream: czeka na wygenerowanie feedu LeadStar (400) i pobiera, gdy będzie gotowy', async () => {
+  const seq = [resp(400, NOT_READY), resp(400, NOT_READY), resp(200)];
+  let n = 0;
+  const body = await fetchFeedStream('http://x', { fetchImpl: async () => seq[n++], notReadyDelayMs: 1 });
+  assert.equal(body, 'STRUMIEN'); assert.equal(n, 3);
+});
+
+test('fetchFeedStream: poddaje się po limicie prób, inny 400 i 404 nie są ponawiane', async () => {
+  let n = 0;
+  await assert.rejects(fetchFeedStream('http://x', { fetchImpl: async () => { n++; return resp(400, NOT_READY); }, notReadyTries: 3, notReadyDelayMs: 1 }), /generuje/);
+  assert.equal(n, 3);
+  n = 0;
+  await assert.rejects(fetchFeedStream('http://x', { fetchImpl: async () => { n++; return resp(400, 'zły parametr'); }, notReadyDelayMs: 1 }), /HTTP 400/);
+  assert.equal(n, 1);
+  n = 0;
+  await assert.rejects(fetchFeedStream('http://x', { fetchImpl: async () => { n++; return resp(404); }, retryDelayMs: 1 }), /HTTP 404/);
+  assert.equal(n, 1);
+});
+
+test('fetchFeedStream: błąd sieci jest ponawiany 3 razy', async () => {
+  let n = 0;
+  await assert.rejects(fetchFeedStream('http://x', { fetchImpl: async () => { n++; throw new Error('ECONNRESET'); }, retryDelayMs: 1 }), /ECONNRESET/);
+  assert.equal(n, 3);
 });
