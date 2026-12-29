@@ -171,6 +171,11 @@ async function main() {
       try {
         const t0 = Date.now();
         const r = await processFeed(await fetchFeedStream(url), fid, { rules, cap: cfg.maxProduktow ?? 150, minPrice: cfg.minCena ?? 0, perBrand: cfg.naMarke ?? 0, perFamily: cfg.naRodzine ?? 3, prefer: cfg.preferuj ? new RegExp(cfg.preferuj, 'i') : undefined, category: cfg.kategoria ?? null, now });
+        if (r.stats.total === 0) { // LeadStar zwraca pusty plik, gdy program jest zawieszony/zakończony albo nie mamy do niego dostępu
+          lsInfo.feeds = [...(lsInfo.feeds ?? []), { fid, name: cfg.nazwa, total: 0, kept: 0, warning: 'pusty feed' }];
+          log(`Feed LeadStar ${cfg.nazwa} (fid=${fid}): PUSTY FEED (0 produktów) — sprawdź w panelu LeadStar, czy program jest aktywny i zaakceptowany`);
+          continue;
+        }
         feedShops.push({ programId: FEED_OFFSET + fid, name: cfg.nazwa, url: cfg.url ?? null, logo: cfg.logo ?? null, category: cfg.kategoria ?? '' });
         feedProducts.push(...r.products);
         lsInfo.feeds = [...(lsInfo.feeds ?? []), { fid, name: cfg.nazwa, total: r.stats.total, eligible: r.stats.eligible, kept: r.stats.kept }];
